@@ -1,0 +1,33 @@
+{
+  "name": "tiger-ai",
+  "version": "0.1.0",
+  "description": "TIGER AI - Windows Desktop AI Assistant",
+  "private": true,
+  "main": "dist-electron/main.js",
+  "scripts": {
+    "dev:frontend": "vite",
+    "dev:backend": "backend\\.venv\\Scripts\\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8765 --app-dir backend",
+    "build:electron": "tsc -p electron/tsconfig.json",
+    "build:frontend": "tsc -p frontend/tsconfig.json && vite build",
+    "build": "npm run build:frontend && npm run build:electron",
+    "dev": "concurrently -k -n VITE,ELECTRON -c cyan,magenta \"npm run dev:frontend\" \"wait-on http://127.0.0.1:5173 && npm run build:electron && node electron/launch.js --dev\"",
+    "start": "npm run build && node electron/launch.js"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.0",
+    "cross-env": "^7.0.3",
+    "electron": "^34.0.0",
+    "tailwindcss": "^4.0.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.0",
+    "wait-on": "^8.0.1"
+  }
+}

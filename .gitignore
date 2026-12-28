@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Node / Electron / Frontend
+node_modules/
+dist/
+dist-electron/
+frontend/dist/
+*.tsbuildinfo
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+
+# SQLite Database
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+data/
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
