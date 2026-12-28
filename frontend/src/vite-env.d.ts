@@ -15,11 +15,18 @@ export interface SystemStats {
   platform: string;
 }
 
+export interface StartupSettings {
+  openAtLogin: boolean;
+  userDataPath: string;
+}
+
 declare global {
   interface Window {
     tigerAPI?: {
       getApiConfig: () => Promise<TigerApiConfig>;
       getSystemStats: () => Promise<SystemStats>;
+      getStartupSettings: () => Promise<StartupSettings>;
+      setStartupEnabled: (enabled: boolean) => Promise<{ openAtLogin: boolean }>;
     };
   }
 }

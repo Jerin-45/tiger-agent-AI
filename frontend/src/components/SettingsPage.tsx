@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import {
   AssistantStatusResponse,
   ChatLanguage,
@@ -43,6 +44,22 @@ export function SettingsPage({
     "gemini-2.0-flash",
   ];
   const wakeword = voiceStatus?.wakeword;
+  const [openAtLogin, setOpenAtLogin] = useState(false);
+  const [userDataPath, setUserDataPath] = useState("");
+
+  useEffect(() => {
+    if (!window.tigerAPI?.getStartupSettings) return;
+    void window.tigerAPI.getStartupSettings().then((s) => {
+      setOpenAtLogin(s.openAtLogin);
+      setUserDataPath(s.userDataPath);
+    });
+  }, []);
+
+  const handleToggleStartup = async () => {
+    if (!window.tigerAPI?.setStartupEnabled) return;
+    const res = await window.tigerAPI.setStartupEnabled(!openAtLogin);
+    setOpenAtLogin(res.openAtLogin);
+  };
 
   return (
     <div className="max-w-3xl mx-auto py-4 space-y-5">
@@ -172,6 +189,38 @@ export function SettingsPage({
             </select>
           </div>
         </div>
+      </div>
+
+      {/* Windows Desktop & Startup Settings */}
+      <div className="rounded-2xl bg-[#111827]/90 border border-[#00D9FF]/25 p-6 space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold tracking-wide text-[#F8FAFC]">
+              Windows Desktop &amp; Data Isolation
+            </h2>
+            <p className="text-xs text-[#F8FAFC]/60 mt-0.5">
+              System tray, auto-start on Windows login, and external AppData storage
+            </p>
+          </div>
+          {window.tigerAPI?.setStartupEnabled && (
+            <button
+              type="button"
+              onClick={() => void handleToggleStartup()}
+              className={`px-3 py-1.5 rounded-lg text-xs font-mono border cursor-pointer ${
+                openAtLogin
+                  ? "bg-[#00D9FF]/15 text-[#00D9FF] border-[#00D9FF]/40"
+                  : "bg-[#080C14] text-[#F8FAFC]/60 border-[#00D9FF]/20"
+              }`}
+            >
+              Start with Windows: {openAtLogin ? "ON" : "OFF"}
+            </button>
+          )}
+        </div>
+        {userDataPath && (
+          <div className="rounded-xl bg-[#080C14]/85 border border-[#00D9FF]/15 p-3 text-xs font-mono text-[#F8FAFC]/75">
+            Local Secrets (.env) &amp; SQLite Data: {userDataPath}
+          </div>
+        )}
       </div>
 
       {/* Voice Recognition, TTS & Optional Wake-Word */}

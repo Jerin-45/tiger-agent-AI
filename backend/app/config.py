@@ -12,7 +12,14 @@ from dotenv import load_dotenv
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 PROJECT_ROOT = BACKEND_DIR.parent
 
-load_dotenv(PROJECT_ROOT / ".env")
+_env_override = os.getenv("TIGER_ENV_FILE", "").strip()
+if _env_override:
+    load_dotenv(Path(_env_override))
+else:
+    load_dotenv(PROJECT_ROOT / ".env")
+
+_data_override = os.getenv("TIGER_DATA_DIR", "").strip()
+DATA_DIR = Path(_data_override).resolve() if _data_override else (BACKEND_DIR / "data").resolve()
 
 ALLOWED_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
@@ -55,10 +62,13 @@ def load_settings() -> Settings:
     if not api_token:
         api_token = secrets.token_urlsafe(32)
 
-    raw_db_path = os.getenv("TIGER_DB_PATH", "data/tiger_ai.db").strip()
+    raw_db_path = os.getenv("TIGER_DB_PATH", "tiger_ai.db").strip()
     db_path = Path(raw_db_path)
     if not db_path.is_absolute():
-        db_path = BACKEND_DIR / db_path
+        if raw_db_path.startswith("data/") or raw_db_path.startswith("data\\"):
+            db_path = DATA_DIR / Path(raw_db_path).name
+        else:
+            db_path = DATA_DIR / db_path
 
     raw_model = os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip()
     gemini_model = (
@@ -104,6 +114,16 @@ def load_settings() -> Settings:
 def get_gemini_api_key() -> str:
     """Read Gemini API key strictly from environment variables."""
     return os.getenv("GEMINI_API_KEY", "").strip()
+
+
+def get_meta_credentials() -> dict[str, str]:
+    """Read Meta Marketing API credentials strictly from environment variables."""
+    return {
+        "app_id": os.getenv("META_APP_ID", "").strip(),
+        "app_secret": os.getenv("META_APP_SECRET", "").strip(),
+        "access_token": os.getenv("META_ACCESS_TOKEN", "").strip(),
+        "api_version": os.getenv("META_API_VERSION", "v21.0").strip() or "v21.0",
+    }
 
 
 settings = load_settings()

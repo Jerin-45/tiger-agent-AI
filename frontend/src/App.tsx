@@ -2,7 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AgentActivityPanel } from "./components/AgentActivityPanel";
 import { CentralOrb } from "./components/CentralOrb";
 import { ChatBar } from "./components/ChatBar";
-import { ModulePlaceholder } from "./components/ModulePlaceholder";
+import { ComputerControlPage } from "./components/ComputerControlPage";
+import { DeveloperPage } from "./components/DeveloperPage";
+import { FreelancingPage } from "./components/FreelancingPage";
+import { MemoryPage } from "./components/MemoryPage";
+import { MetaAdsPage } from "./components/MetaAdsPage";
+import { OrchestratorPanel } from "./components/OrchestratorPanel";
 import { SettingsPage } from "./components/SettingsPage";
 import { Sidebar } from "./components/Sidebar";
 import { SystemMonitor } from "./components/SystemMonitor";
@@ -34,52 +39,6 @@ const STOP_SPEAKING_COMMANDS = new Set([
   "நிறுத்து",
   "போதும்",
 ]);
-
-const MODULE_META: Record<
-  Exclude<NavPage, "Dashboard" | "AI Chat" | "Settings">,
-  { description: string; capabilities: string[] }
-> = {
-  "Computer Control": {
-    description: "Local desktop automation, window management, and OS actions.",
-    capabilities: [
-      "Sandboxed application launching and window control",
-      "File system and clipboard workflow helpers",
-      "Explicit user confirmation before destructive actions",
-    ],
-  },
-  Freelancing: {
-    description: "Client proposal drafting, project tracking, and deliverables.",
-    capabilities: [
-      "Project brief analysis and scope estimation",
-      "Proposal and milestone tracking in local SQLite",
-      "Client communication templates",
-    ],
-  },
-  "Meta Ads": {
-    description: "Campaign analytics, ad copy review, and budget monitoring.",
-    capabilities: [
-      "Campaign performance summaries",
-      "Ad creative and copy iteration",
-      "Spend threshold alerts",
-    ],
-  },
-  Developer: {
-    description: "Local codebase inspection, terminal tasks, and build helpers.",
-    capabilities: [
-      "Repository indexing and code search",
-      "Automated test and build runner integration",
-      "Diff review and refactoring workflows",
-    ],
-  },
-  Memory: {
-    description: "Persistent SQLite-backed context, notes, and preferences.",
-    capabilities: [
-      "Structured local knowledge store in SQLite",
-      "Searchable conversation and task history",
-      "User-controlled memory retention and clearing",
-    ],
-  },
-};
 
 function nowTimeLabel(): string {
   return new Date().toLocaleTimeString([], {
@@ -586,7 +545,8 @@ export default function App() {
   };
 
   const handleEmergencyStop = () => {
-    if (!emergencyStopped) {
+    const nextHalted = !emergencyStopped;
+    if (nextHalted) {
       if (
         mediaRecorderRef.current &&
         mediaRecorderRef.current.state !== "inactive"
@@ -605,7 +565,7 @@ export default function App() {
       setVoicePhase("halted");
       pushEvent(
         "SAFETY",
-        "Emergency Stop activated — microphone, speech, and requests halted",
+        "Emergency Stop activated — microphone, speech, and computer control halted",
         "warn"
       );
     } else {
@@ -613,6 +573,22 @@ export default function App() {
       setVoicePhase("idle");
       pushEvent("SAFETY", "Emergency Stop cleared — core ready", "info");
     }
+
+    void (async () => {
+      try {
+        const cfg = await getLocalApiConfig();
+        await fetch(`${cfg.baseUrl}/api/control/emergency-stop`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-API-Token": cfg.apiToken,
+          },
+          body: JSON.stringify({ halted: nextHalted }),
+        });
+      } catch {
+        // Ignore if backend is offline
+      }
+    })();
   };
 
   const handleClearHistory = async () => {
@@ -921,6 +897,11 @@ export default function App() {
                   />
                 </div>
               </div>
+
+              <OrchestratorPanel
+                emergencyStopped={emergencyStopped}
+                onLogEvent={pushEvent}
+              />
             </div>
           )}
 
@@ -1069,6 +1050,23 @@ export default function App() {
             </div>
           )}
 
+          {activePage === "Computer Control" && (
+            <ComputerControlPage
+              emergencyStopped={emergencyStopped}
+              onLogEvent={pushEvent}
+            />
+          )}
+
+          {activePage === "Freelancing" && (
+            <FreelancingPage onLogEvent={pushEvent} />
+          )}
+
+          {activePage === "Meta Ads" && <MetaAdsPage onLogEvent={pushEvent} />}
+
+          {activePage === "Developer" && <DeveloperPage onLogEvent={pushEvent} />}
+
+          {activePage === "Memory" && <MemoryPage onLogEvent={pushEvent} />}
+
           {activePage === "Settings" && (
             <SettingsPage
               connectionState={connectionState}
@@ -1087,16 +1085,6 @@ export default function App() {
               onRefreshBackend={() => void checkBackend()}
             />
           )}
-
-          {activePage !== "Dashboard" &&
-            activePage !== "AI Chat" &&
-            activePage !== "Settings" && (
-              <ModulePlaceholder
-                page={activePage}
-                description={MODULE_META[activePage].description}
-                plannedCapabilities={MODULE_META[activePage].capabilities}
-              />
-            )}
         </main>
 
         {/* Bottom Persistent AI Chat & Voice Bar */}

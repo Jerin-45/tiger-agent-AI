@@ -12,6 +12,10 @@ node_modules/
 dist/
 dist-electron/
 frontend/dist/
+release/
+build/
+backend/dist/
+backend/build/
 *.tsbuildinfo
 
 # Environment & Secrets

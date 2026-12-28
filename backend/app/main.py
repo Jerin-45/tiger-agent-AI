@@ -10,7 +10,18 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.database import init_db
-from app.routes import assistant, health, voice
+from app.routes import (
+    assistant,
+    control,
+    developer,
+    freelance,
+    health,
+    memory,
+    meta_ads,
+    orchestrator,
+    screen,
+    voice,
+)
 
 
 @asynccontextmanager
@@ -40,6 +51,13 @@ app.add_middleware(
 app.include_router(health.router)
 app.include_router(assistant.router)
 app.include_router(voice.router)
+app.include_router(control.router)
+app.include_router(screen.router)
+app.include_router(memory.router)
+app.include_router(freelance.router)
+app.include_router(meta_ads.router)
+app.include_router(developer.router)
+app.include_router(orchestrator.router)
 
 
 if __name__ == "__main__":

@@ -14,13 +14,13 @@ const NAV_ITEMS: SidebarItem[] = [
   {
     id: "Computer Control",
     label: "Computer Control",
-    implemented: false,
+    implemented: true,
     icon: "⌘",
   },
-  { id: "Freelancing", label: "Freelancing", implemented: false, icon: "◇" },
-  { id: "Meta Ads", label: "Meta Ads", implemented: false, icon: "△" },
-  { id: "Developer", label: "Developer", implemented: false, icon: "</>" },
-  { id: "Memory", label: "Memory", implemented: false, icon: "▣" },
+  { id: "Freelancing", label: "Freelancing", implemented: true, icon: "◇" },
+  { id: "Meta Ads", label: "Meta Ads", implemented: true, icon: "△" },
+  { id: "Developer", label: "Developer", implemented: true, icon: "</>" },
+  { id: "Memory", label: "Memory", implemented: true, icon: "▣" },
   { id: "Settings", label: "Settings", implemented: true, icon: "⚙" },
 ];
 

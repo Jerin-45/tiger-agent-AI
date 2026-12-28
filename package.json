@@ -2,6 +2,7 @@
   "name": "tiger-ai",
   "version": "0.1.0",
   "description": "TIGER AI - Windows Desktop AI Assistant",
+  "author": "TIGER AI",
   "private": true,
   "main": "dist-electron/main.js",
   "scripts": {
@@ -9,9 +10,11 @@
     "dev:backend": "backend\\.venv\\Scripts\\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8765 --app-dir backend",
     "build:electron": "tsc -p electron/tsconfig.json",
     "build:frontend": "tsc -p frontend/tsconfig.json && vite build",
+    "build:backend": "backend\\.venv\\Scripts\\pyinstaller.exe --noconfirm --onedir --name tiger-backend --paths backend --distpath backend/dist --workpath backend/build --specpath backend/build --hidden-import app.main --hidden-import uvicorn.logging --hidden-import uvicorn.loops.auto --hidden-import uvicorn.protocols.http.auto --hidden-import uvicorn.lifespan.on --collect-all faster_whisper --collect-all ctranslate2 --collect-all fpdf --collect-all facebook_business --collect-all langgraph backend/run_server.py",
     "build": "npm run build:frontend && npm run build:electron",
     "dev": "concurrently -k -n VITE,ELECTRON -c cyan,magenta \"npm run dev:frontend\" \"wait-on http://127.0.0.1:5173 && npm run build:electron && node electron/launch.js --dev\"",
-    "start": "npm run build && node electron/launch.js"
+    "start": "npm run build && node electron/launch.js",
+    "dist:win": "npm run build && npm run build:backend && electron-builder --win nsis"
   },
   "dependencies": {
     "react": "^19.0.0",
@@ -25,9 +28,50 @@
     "concurrently": "^9.1.0",
     "cross-env": "^7.0.3",
     "electron": "^34.0.0",
+    "electron-builder": "^26.0.12",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.7.2",
     "vite": "^6.0.0",
     "wait-on": "^8.0.1"
+  },
+  "build": {
+    "appId": "com.tigerai.desktop",
+    "productName": "TIGER AI",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "backend/dist/tiger-backend",
+        "to": "backend"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico",
+      "artifactName": "TIGER-Setup.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "TIGER AI",
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico"
+    }
   }
 }

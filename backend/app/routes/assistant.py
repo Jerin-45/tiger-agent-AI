@@ -15,6 +15,7 @@ from app.database import (
     check_db_health,
     clear_chat_history,
     get_chat_history,
+    retrieve_relevant_memories,
 )
 from app.security import verify_local_request
 from app.services.gemini_service import (
@@ -97,6 +98,7 @@ def chat_stream(request: ChatRequest) -> StreamingResponse:
         ) from exc
 
     prior_history = get_chat_history(session_id=request.session_id, limit=30)
+    relevant_memories = retrieve_relevant_memories(cleaned_message, limit=8)
     add_chat_message(
         session_id=request.session_id,
         role="user",
@@ -113,6 +115,7 @@ def chat_stream(request: ChatRequest) -> StreamingResponse:
                 history=prior_history,
                 model=selected_model,
                 language=request.language,
+                memories=relevant_memories,
             ):
                 chunks.append(chunk_text)
                 yield _sse_event({"type": "chunk", "text": chunk_text})

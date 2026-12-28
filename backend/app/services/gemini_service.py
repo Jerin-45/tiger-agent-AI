@@ -91,6 +91,7 @@ def stream_gemini_response(
     history: list[dict[str, Any]],
     model: str | None = None,
     language: str = "auto",
+    memories: list[dict[str, Any]] | None = None,
 ) -> Iterator[str]:
     """Stream text chunks from Google Gemini using the official google-genai SDK."""
     api_key = get_gemini_api_key()
@@ -101,7 +102,20 @@ def stream_gemini_response(
 
     selected_model = resolve_model(model)
     lang_hint = LANGUAGE_HINTS.get(language, LANGUAGE_HINTS["auto"])
-    system_instruction = f"{BASE_SYSTEM_INSTRUCTION}\n\nLanguage preference: {lang_hint}"
+    memory_block = ""
+    if memories:
+        formatted = "\n".join(
+            f"- [{m.get('category', 'memory')}] {m.get('title', '')}: {m.get('content', '')}"
+            for m in memories
+        )
+        memory_block = (
+            "\n\nRelevant personal memory from SQLite (use to personalize your response):\n"
+            f"<personal_memory>\n{formatted}\n</personal_memory>"
+        )
+
+    system_instruction = (
+        f"{BASE_SYSTEM_INSTRUCTION}\n\nLanguage preference: {lang_hint}{memory_block}"
+    )
     contents = _build_contents(history, user_message)
 
     try:
