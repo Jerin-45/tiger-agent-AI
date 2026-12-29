@@ -170,9 +170,12 @@ def test_voice_status_and_wakeword_fallback() -> None:
 
 
 def test_voice_transcribe_english_and_tamil() -> None:
+    import numpy as np
+
     class FakeWhisperModel:
-        def transcribe(self, path, language=None, beam_size=5, vad_filter=False):
-            assert os.path.exists(path)
+        def transcribe(self, audio_input, language=None, beam_size=5, vad_filter=False):
+            assert isinstance(audio_input, np.ndarray)
+            assert audio_input.dtype == np.float32
             if language == "ta":
                 return (
                     [SimpleNamespace(text="வணக்கம் டைகர்")],
@@ -183,9 +186,15 @@ def test_voice_transcribe_english_and_tamil() -> None:
                 SimpleNamespace(language="en", language_probability=0.99),
             )
 
-    with patch(
-        "app.services.voice_service._get_whisper_model",
-        return_value=FakeWhisperModel(),
+    with (
+        patch(
+            "app.services.voice_service._decode_audio_to_16k_mono",
+            return_value=np.zeros(16000, dtype=np.float32),
+        ),
+        patch(
+            "app.services.voice_service._get_whisper_model",
+            return_value=FakeWhisperModel(),
+        ),
     ):
         with TestClient(app) as client:
             en_resp = client.post(

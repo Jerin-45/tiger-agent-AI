@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import edge_tts
+import av
 import numpy as np
 from faster_whisper import WhisperModel
 
@@ -46,6 +47,28 @@ def _get_whisper_model() -> WhisperModel:
     return _whisper_model_instance
 
 
+def _decode_audio_to_16k_mono(audio_path: str) -> np.ndarray:
+    """Decode WebM/WAV/MP3 audio to 16kHz mono float32 PCM without metadata_errors."""
+    resampler = av.AudioResampler(format="flt", layout="mono", rate=16000)
+    chunks: list[np.ndarray] = []
+    with av.open(audio_path, mode="r") as container:
+        audio_streams = [s for s in container.streams if s.type == "audio"]
+        if not audio_streams:
+            raise VoiceServiceError("No audio stream found in recording.")
+        stream = audio_streams[0]
+        for frame in container.decode(stream):
+            for resampled in resampler.resample(frame):
+                arr = resampled.to_ndarray()
+                chunks.append(arr.reshape(-1).astype(np.float32))
+        for resampled in resampler.resample(None):
+            arr = resampled.to_ndarray()
+            chunks.append(arr.reshape(-1).astype(np.float32))
+
+    if not chunks:
+        raise VoiceServiceError("Audio recording contained no decodable samples.")
+    return np.concatenate(chunks)
+
+
 def transcribe_audio(
     audio_bytes: bytes,
     filename: str = "recording.webm",
@@ -64,9 +87,10 @@ def transcribe_audio(
             tmp.write(audio_bytes)
             tmp_path = tmp.name
 
+        audio_array = _decode_audio_to_16k_mono(tmp_path)
         model = _get_whisper_model()
         segments, info = model.transcribe(
-            tmp_path,
+            audio_array,
             language=lang_arg,
             beam_size=5,
             vad_filter=False,
