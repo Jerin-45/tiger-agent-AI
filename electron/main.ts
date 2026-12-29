@@ -26,6 +26,9 @@ let backendProcess: ChildProcess | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
 
+// Allow programmatic voice playback (e.g. startup greeting and async AI replies)
+app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
+
 interface CpuTimesSnapshot {
   idle: number;
   total: number;
@@ -327,9 +330,12 @@ function createMainWindow(): void {
   });
 
   mainWindow.on("close", (event) => {
-    if (!isQuitting && tray) {
+    const isDev = process.env.TIGER_DEV === "1";
+    if (!isDev && !isQuitting && tray) {
       event.preventDefault();
       mainWindow?.hide();
+    } else {
+      isQuitting = true;
     }
   });
 

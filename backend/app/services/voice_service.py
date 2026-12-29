@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import re
+import subprocess
 import tempfile
 import wave
 from pathlib import Path
@@ -93,8 +94,17 @@ def transcribe_audio(
                 pass
 
 
+def _clean_text_for_tts(text: str) -> str:
+    """Strip markdown formatting so spoken responses sound natural."""
+    cleaned = re.sub(r"```[\s\S]*?```", " code block ", text)
+    cleaned = re.sub(r"`([^`]+)`", r"\1", cleaned)
+    cleaned = re.sub(r"[*_#>~]+", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
 def select_tts_voice(text: str, language: str = "auto") -> str:
-    """Pick a natural English or Tamil neural voice."""
+    """Pick a natural English (en-IN-PrabhatNeural) or Tamil (ta-IN-ValluvarNeural) voice."""
     if language == "ta":
         return settings.tts_voice_ta
     if language == "en":
@@ -104,9 +114,53 @@ def select_tts_voice(text: str, language: str = "auto") -> str:
     return settings.tts_voice_en
 
 
-async def synthesize_speech(text: str, language: str = "auto") -> bytes:
-    """Synthesize natural speech audio (MP3 bytes) using edge-tts."""
-    cleaned = text.strip()
+def _synthesize_windows_sapi_wav(text: str) -> bytes:
+    """Offline fallback using Windows built-in System.Speech.Synthesis."""
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as tmp:
+            tmp_path = tmp.name
+
+        escaped_text = text.replace("'", "''")
+        escaped_path = tmp_path.replace("'", "''")
+        ps_cmd = (
+            "Add-Type -AssemblyName System.Speech; "
+            "$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+            f"$synth.SetOutputToWaveFile('{escaped_path}'); "
+            f"$synth.Speak('{escaped_text}'); "
+            "$synth.Dispose()"
+        )
+        completed = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_cmd],
+            shell=False,
+            capture_output=True,
+            text=True,
+            timeout=25,
+        )
+        if completed.returncode != 0:
+            raise VoiceServiceError(
+                f"Windows offline TTS failed: {completed.stderr.strip()}"
+            )
+        wav_bytes = Path(tmp_path).read_bytes()
+        if len(wav_bytes) <= 44:
+            raise VoiceServiceError("Windows offline TTS returned empty audio.")
+        return wav_bytes
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
+async def synthesize_speech(
+    text: str, language: str = "auto"
+) -> tuple[bytes, str, str]:
+    """Synthesize speech via edge-tts with offline Windows SAPI fallback.
+
+    Returns (audio_bytes, media_type, engine_name).
+    """
+    cleaned = _clean_text_for_tts(text)
     if not cleaned:
         raise VoiceServiceError("Cannot synthesize empty text.")
 
@@ -120,14 +174,20 @@ async def synthesize_speech(text: str, language: str = "auto") -> bytes:
                 if isinstance(data, (bytes, bytearray)):
                     audio_chunks.append(bytes(data))
         audio_bytes = b"".join(audio_chunks)
-        if not audio_bytes:
-            raise VoiceServiceError("TTS engine returned no audio data.")
-        return audio_bytes
+        if audio_bytes:
+            return audio_bytes, "audio/mpeg", "edge-tts"
+    except Exception:
+        pass
+
+    # Fallback to offline Windows SpeechSynthesizer
+    try:
+        wav_bytes = _synthesize_windows_sapi_wav(cleaned)
+        return wav_bytes, "audio/wav", "windows-sapi"
     except VoiceServiceError:
         raise
     except Exception as exc:
         raise VoiceServiceError(
-            f"Text-to-speech failed ({type(exc).__name__}): {exc}"
+            f"Both Edge TTS and offline Windows TTS failed ({type(exc).__name__}): {exc}"
         ) from exc
 
 

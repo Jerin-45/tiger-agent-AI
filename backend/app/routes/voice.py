@@ -65,16 +65,19 @@ async def transcribe_endpoint(
 
 @router.post("/speak", dependencies=[Depends(verify_local_request)])
 async def speak_endpoint(request: SpeakRequest) -> Response:
-    """Synthesize natural English or Tamil speech and return MP3 audio."""
+    """Synthesize natural English or Tamil speech and return audio."""
     try:
-        audio_bytes = await synthesize_speech(
+        audio_bytes, media_type, engine_used = await synthesize_speech(
             text=request.text,
             language=request.language,
         )
         return Response(
             content=audio_bytes,
-            media_type="audio/mpeg",
-            headers={"Cache-Control": "no-store"},
+            media_type=media_type,
+            headers={
+                "Cache-Control": "no-store",
+                "X-TTS-Engine": engine_used,
+            },
         )
     except VoiceServiceError as exc:
         raise HTTPException(

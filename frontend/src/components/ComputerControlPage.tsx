@@ -47,6 +47,7 @@ const PERMISSION_LABELS: Record<string, string> = {
   allow_terminal: "Allowlisted Terminal Commands",
   allow_cloud_vision: "Send Screenshots to Gemini Vision",
   allow_browser: "Structured Browser Automation (Playwright)",
+  allow_camera_capture: "Camera Image/Video Capture",
 };
 
 async function getApiConfig() {
@@ -377,15 +378,18 @@ export function ComputerControlPage({
 
         <div className="flex flex-wrap gap-2">
           {[
+            { label: "Camera", tool: "open_app", args: { app_name: "camera" } },
+            { label: "WhatsApp", tool: "open_app", args: { app_name: "whatsapp" } },
             { label: "Calculator", tool: "open_app", args: { app_name: "calculator" } },
             { label: "Notepad", tool: "open_app", args: { app_name: "notepad" } },
             { label: "Chrome", tool: "open_app", args: { app_name: "chrome" } },
+            { label: "Edge", tool: "open_app", args: { app_name: "edge" } },
+            { label: "VS Code", tool: "open_app", args: { app_name: "vscode" } },
             { label: "Antigravity", tool: "open_app", args: { app_name: "antigravity" } },
+            { label: "Settings", tool: "open_app", args: { app_name: "settings" } },
             { label: "Workspace Folder", tool: "open_folder", args: { folder_path: "workspace" } },
             { label: "System Info", tool: "read_system_info", args: {} },
             { label: "Screenshot", tool: "capture_screenshot", args: {} },
-            { label: "List Approved Files", tool: "manage_file", args: { operation: "list", path: "." } },
-            { label: "git status", tool: "run_terminal_command", args: { command: "git status" } },
           ].map((quick) => (
             <button
               key={quick.label}

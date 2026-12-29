@@ -51,7 +51,7 @@ def test_health_and_assistant_status_never_leak_api_key(monkeypatch) -> None:
         status_data = status_resp.json()
         assert status_data["gemini"]["configured"] is True
         assert status_data["gemini"]["sdk"] == "google-genai"
-        assert "gemini-2.5-flash" in status_data["gemini"]["supported_models"]
+        assert "gemini-3.5-flash-lite" in status_data["gemini"]["supported_models"]
         assert "secret-gemini-key" not in status_resp.text
 
 
@@ -109,7 +109,7 @@ def test_streaming_chat_history_and_tamil_support(monkeypatch) -> None:
                 json={
                     "message": "Introduce yourself",
                     "session_id": "test-session",
-                    "model": "gemini-2.5-flash",
+                    "model": "gemini-3.5-flash-lite",
                     "language": "ta",
                 },
             )
@@ -212,13 +212,13 @@ def test_voice_transcribe_english_and_tamil() -> None:
 def test_voice_speak_selects_english_and_tamil_voices() -> None:
     from app.services.voice_service import select_tts_voice
 
-    assert select_tts_voice("Hello TIGER", "auto") == "en-US-AriaNeural"
-    assert select_tts_voice("வணக்கம்", "auto") == "ta-IN-PallaviNeural"
-    assert select_tts_voice("Hello", "ta") == "ta-IN-PallaviNeural"
+    assert select_tts_voice("Hello TIGER", "auto") == "en-IN-PrabhatNeural"
+    assert select_tts_voice("வணக்கம்", "auto") == "ta-IN-ValluvarNeural"
+    assert select_tts_voice("Hello", "ta") == "ta-IN-ValluvarNeural"
 
-    async def fake_synth(text: str, language: str = "auto") -> bytes:
+    async def fake_synth(text: str, language: str = "auto") -> tuple[bytes, str, str]:
         assert len(text) > 0
-        return b"ID3-MOCK-MP3"
+        return b"ID3-MOCK-MP3", "audio/mpeg", "edge-tts"
 
     with patch("app.routes.voice.synthesize_speech", side_effect=fake_synth):
         with TestClient(app) as client:
@@ -229,6 +229,7 @@ def test_voice_speak_selects_english_and_tamil_voices() -> None:
             )
             assert speak_resp.status_code == 200
             assert speak_resp.headers["content-type"].startswith("audio/mpeg")
+            assert speak_resp.headers["x-tts-engine"] == "edge-tts"
             assert speak_resp.content == b"ID3-MOCK-MP3"
 
 
@@ -1254,6 +1255,156 @@ def test_orchestrator_permissions_limits_and_cancellation() -> None:
         assert limit_resp.status_code == 200
         assert limit_resp.json()["status"] == "failed"
         assert "Execution limit reached" in limit_resp.json()["error"]
+
+
+def test_email_agent_signature_compose_approvals_and_voice() -> None:
+    with TestClient(app) as client:
+        # 1. Default signature & templates
+        st = client.get("/api/email/status", headers=HEADERS)
+        assert st.status_code == 200
+        data = st.json()
+        assert data["signature"]["name"] == "Arockia Jerin Infant J"
+        assert data["signature"]["role"] == "Freelance Web Developer"
+        assert len(data["templates"]) >= 10
+        assert "Windows Credential Manager" in data["gmail"]["token_storage"]
+
+        # 2. Contacts CRUD
+        c_resp = client.post(
+            "/api/email/contacts",
+            headers=HEADERS,
+            json={"name": "Meera", "email": "meera@clientcorp.in", "company": "ClientCorp"},
+        )
+        assert c_resp.status_code == 200
+        contact_id = c_resp.json()["contact"]["id"]
+
+        # 3. Compose without recipient -> asks for missing recipient, never invents email
+        no_rec = client.post(
+            "/api/email/compose",
+            headers=HEADERS,
+            json={"prompt": "Send my resume to HR"},
+        )
+        assert no_rec.status_code == 200
+        assert "to" in no_rec.json()["missing_fields"]
+        assert "Arockia Jerin Infant J" in no_rec.json()["draft"]["body"]
+
+        # 4. Compose to known contact + Meta Ads report
+        comp = client.post(
+            "/api/email/compose",
+            headers=HEADERS,
+            json={"prompt": "Send today's Meta Ads performance report to Meera"},
+        )
+        assert comp.status_code == 200
+        draft = comp.json()["draft"]
+        assert draft["to_addr"] == "meera@clientcorp.in"
+        assert draft["category"] == "meta_ads_report"
+        assert comp.json()["missing_fields"] == []
+
+        # 5. Strict approval gate: unconfirmed or stale hash must be rejected
+        assert (
+            client.post(
+                f"/api/email/drafts/{draft['id']}/send",
+                headers=HEADERS,
+                json={"confirmed": False, "approval_hash": draft["approval_hash"]},
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                f"/api/email/drafts/{draft['id']}/send",
+                headers=HEADERS,
+                json={"confirmed": True, "approval_hash": "stale-hash"},
+            ).status_code
+            == 400
+        )
+
+        # 6. Voice-based approval & Gmail send (mocked Gmail service)
+        class FakeMessages:
+            def send(self, userId, body):
+                assert userId == "me"
+                assert "raw" in body
+                return SimpleNamespace(execute=lambda: {"id": "gmail-msg-123"})
+
+        class FakeUsers:
+            def messages(self):
+                return FakeMessages()
+
+        class FakeGmailService:
+            def users(self):
+                return FakeUsers()
+
+        with patch("app.services.email_service._get_gmail_service", return_value=FakeGmailService()):
+            voice_send = client.post(
+                "/api/email/voice-command",
+                headers=HEADERS,
+                json={
+                    "command": "approve and send",
+                    "active_draft_id": draft["id"],
+                    "active_approval_hash": draft["approval_hash"],
+                },
+            )
+            assert voice_send.status_code == 200
+            assert voice_send.json()["action"] == "sent"
+            assert voice_send.json()["result"]["gmail_message_id"] == "gmail-msg-123"
+
+        client.delete(f"/api/email/contacts/{contact_id}", headers=HEADERS)
+
+
+def test_gemini_404_automatic_fallback_and_open_whatsapp(monkeypatch) -> None:
+    from google.genai import errors as genai_errors
+
+    monkeypatch.setenv("GEMINI_API_KEY", "dummy-key")
+    attempted_models: list[str] = []
+
+    class FakeModels:
+        def list(self):
+            return [
+                SimpleNamespace(name="models/gemini-3.5-flash-lite", supported_actions=["generateContent"]),
+                SimpleNamespace(name="models/gemini-3.5-flash", supported_actions=["generateContent"]),
+            ]
+
+        def generate_content_stream(self, *, model, contents, config):
+            attempted_models.append(model)
+            if model == "gemini-3.5-flash-lite":
+                raise genai_errors.APIError(404, {"error": {"message": "Model not found", "status": "NOT_FOUND"}})
+            return [SimpleNamespace(text="Fallback response from gemini-3.5-flash")]
+
+    class FakeClient:
+        def __init__(self, api_key: str) -> None:
+            self.models = FakeModels()
+
+    with patch("app.services.gemini_service.genai.Client", FakeClient):
+        with TestClient(app) as client:
+            resp = client.post(
+                "/api/assistant/chat/stream",
+                headers=HEADERS,
+                json={"message": "Hello", "session_id": "fallback-test", "model": "gemini-3.5-flash-lite"},
+            )
+            assert resp.status_code == 200
+            assert "Fallback response from gemini-3.5-flash" in resp.text
+            assert attempted_models == ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
+            client.delete("/api/assistant/history?session_id=fallback-test", headers=HEADERS)
+
+    # Verify "Open WhatsApp" planning & execution path
+    with patch("app.services.control_service.subprocess.Popen") as mock_popen:
+        with TestClient(app) as client:
+            plan_resp = client.post(
+                "/api/control/plan",
+                headers=HEADERS,
+                json={"prompt": "Open WhatsApp"},
+            )
+            assert plan_resp.status_code == 200
+            plan = plan_resp.json()
+            assert plan["tool_name"] == "open_app"
+            assert plan["arguments"]["app_name"] == "whatsapp"
+
+            exec_resp = client.post(
+                "/api/control/execute",
+                headers=HEADERS,
+                json={"action_id": plan["action_id"], "confirmed": True},
+            )
+            assert exec_resp.status_code == 200
+            assert exec_resp.json()["result"]["opened"] == "whatsapp"
+            mock_popen.assert_called_once()
 
 
 

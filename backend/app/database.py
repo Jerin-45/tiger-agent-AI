@@ -113,6 +113,7 @@ def init_db() -> None:
             "allow_terminal": 0,
             "allow_cloud_vision": 0,
             "allow_browser": 1,
+            "allow_camera_capture": 0,
         }
         for key, default_val in default_permissions.items():
             conn.execute(
@@ -157,11 +158,13 @@ def init_db() -> None:
             ON memory_items (category, updated_at);
             """
         )
+        from app.email_db import init_email_tables
         from app.freelance_db import init_freelance_tables
         from app.meta_ads_db import init_meta_ads_tables
 
         init_freelance_tables(conn)
         init_meta_ads_tables(conn)
+        init_email_tables(conn)
 
 
 def check_db_health() -> dict[str, str]:
@@ -436,12 +439,16 @@ def delete_memory_item(item_id: int) -> bool:
 
 def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, Any]]:
     """Retrieve relevant personal memories for conversation context injection."""
+    stopwords = {
+        "the", "and", "for", "with", "what", "this", "that", "you", "are",
+        "need", "have", "from", "your", "about", "into",
+    }
     tokens = [
         tok.lower()
-        for tok in re.findall(r"[A-Za-z0-9_\u0B80-\u0BFF]{2,}", query)
-        if tok.lower() not in {"the", "and", "for", "with", "what", "this", "that", "you", "are"}
+        for tok in re.findall(r"[A-Za-z0-9_\u0B80-\u0BFF]{3,}", query)
+        if tok.lower() not in stopwords
     ]
-    all_items = list_memory_items(limit=120)
+    all_items = list_memory_items(limit=200)
     scored: list[tuple[int, dict[str, Any]]] = []
 
     for item in all_items:
@@ -449,11 +456,13 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, Any
         score = 0
         for tok in tokens:
             if tok in haystack:
-                score += 3
-        if item["category"] == "preference":
+                score += 4
+        if item["category"] in {"preference", "client", "project"}:
             score += 2
         if item["category"] == "task" and item["status"] == "pending":
             score += 2
+        if item["category"] == "execution_result" and score == 0:
+            continue
         if score > 0 or not tokens:
             scored.append((score, item))
 

@@ -10,10 +10,11 @@ from pydantic import BaseModel, Field
 
 from app.database import clear_control_logs, get_control_logs
 from app.security import verify_local_request
-from app.services.control_planner import plan_and_preview
+from app.services.control_planner import handle_natural_command, plan_and_preview
 from app.services.control_service import (
     ControlServiceError,
     ToolName,
+    discover_installed_apps,
     execute_action,
     get_control_status,
     preview_action,
@@ -51,6 +52,27 @@ class EmergencyStopRequest(BaseModel):
 def control_status() -> dict[str, Any]:
     """Return permissions, emergency stop state, and allowlists."""
     return get_control_status()
+
+
+@router.get("/apps", dependencies=[Depends(verify_local_request)])
+async def installed_apps_route() -> dict[str, Any]:
+    """Discover which allowlisted Windows applications are installed."""
+    apps = await run_in_threadpool(discover_installed_apps)
+    return {"apps": apps}
+
+
+@router.post("/command", dependencies=[Depends(verify_local_request)])
+async def natural_command_route(request: PlanRequest) -> dict[str, Any]:
+    """Intent -> tool -> permission -> execution -> verification pipeline."""
+    try:
+        return await run_in_threadpool(handle_natural_command, request.prompt)
+    except ControlServiceError as exc:
+        return {
+            "handled_as_action": True,
+            "status": "error",
+            "verified": False,
+            "message": str(exc),
+        }
 
 
 @router.post("/permissions", dependencies=[Depends(verify_local_request)])

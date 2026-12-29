@@ -11,6 +11,7 @@ interface SidebarItem {
 const NAV_ITEMS: SidebarItem[] = [
   { id: "Dashboard", label: "Dashboard", implemented: true, icon: "◈" },
   { id: "AI Chat", label: "AI Chat", implemented: true, icon: "◎" },
+  { id: "Email", label: "Email", implemented: true, icon: "✉" },
   {
     id: "Computer Control",
     label: "Computer Control",

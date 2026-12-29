@@ -138,7 +138,7 @@ def _select_agent(state: OrchestratorState) -> dict[str, Any]:
         agent = "meta_ads"
     elif any(k in lower for k in ("git", "diff", "code", "vercel", "developer", "vscode", "antigravity")):
         agent = "developer"
-    elif any(k in lower for k in ("open ", "calculator", "notepad", "screenshot", "folder", "type ", "terminal")):
+    elif any(k in lower for k in ("open ", "calculator", "notepad", "whatsapp", "screenshot", "folder", "type ", "terminal")):
         agent = "computer_control"
     else:
         agent = "research"

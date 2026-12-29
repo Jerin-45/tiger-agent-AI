@@ -115,18 +115,62 @@ PERMISSION_MAP: dict[str, str] = {
     "run_terminal_command": "allow_terminal",
     "screen_cloud_vision": "allow_cloud_vision",
     "browser_task": "allow_browser",
+    "camera_capture": "allow_camera_capture",
 }
 
 
 class OpenAppArgs(BaseModel):
     app_name: Literal[
+        "camera",
+        "whatsapp",
+        "chrome",
+        "edge",
         "calculator",
         "notepad",
-        "chrome",
-        "antigravity",
         "explorer",
+        "antigravity",
+        "vscode",
+        "settings",
+        "word",
+        "excel",
+        "powerpoint",
         "paint",
     ]
+
+
+APP_DISPLAY_NAMES: dict[str, str] = {
+    "camera": "Windows Camera",
+    "whatsapp": "WhatsApp",
+    "chrome": "Google Chrome",
+    "edge": "Microsoft Edge",
+    "calculator": "Calculator",
+    "notepad": "Notepad",
+    "explorer": "File Explorer",
+    "antigravity": "Antigravity IDE",
+    "vscode": "Visual Studio Code",
+    "settings": "Windows Settings",
+    "word": "Microsoft Word",
+    "excel": "Microsoft Excel",
+    "powerpoint": "Microsoft PowerPoint",
+    "paint": "Paint",
+}
+
+APP_PROCESS_NAMES: dict[str, list[str]] = {
+    "camera": ["WindowsCamera"],
+    "whatsapp": ["WhatsApp", "WhatsApp.Root"],
+    "chrome": ["chrome"],
+    "edge": ["msedge"],
+    "calculator": ["CalculatorApp", "calc"],
+    "notepad": ["Notepad", "notepad"],
+    "explorer": ["explorer"],
+    "antigravity": ["Antigravity"],
+    "vscode": ["Code"],
+    "settings": ["SystemSettings"],
+    "word": ["WINWORD"],
+    "excel": ["EXCEL"],
+    "powerpoint": ["POWERPNT"],
+    "paint": ["mspaint"],
+}
 
 
 class OpenFolderArgs(BaseModel):
@@ -225,9 +269,19 @@ def set_emergency_halt(halted: bool) -> bool:
 
 
 def _resolve_app_executable(app_name: str) -> str:
+    """Resolve an allowlisted application URI, AppID, or executable path."""
+    if app_name == "camera":
+        return "microsoft.windows.camera:"
+    if app_name == "settings":
+        return "ms-settings:"
+
     local_app_data = os.getenv("LOCALAPPDATA", "")
     program_files = os.getenv("ProgramFiles", r"C:\Program Files")
     program_files_x86 = os.getenv("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    office_roots = [
+        Path(program_files) / "Microsoft Office" / "root" / "Office16",
+        Path(program_files_x86) / "Microsoft Office" / "root" / "Office16",
+    ]
 
     candidates: dict[str, list[str]] = {
         "calculator": ["calc.exe"],
@@ -236,19 +290,29 @@ def _resolve_app_executable(app_name: str) -> str:
         "paint": ["mspaint.exe"],
         "chrome": [
             str(Path(program_files) / "Google" / "Chrome" / "Application" / "chrome.exe"),
-            str(
-                Path(program_files_x86)
-                / "Google"
-                / "Chrome"
-                / "Application"
-                / "chrome.exe"
-            ),
+            str(Path(program_files_x86) / "Google" / "Chrome" / "Application" / "chrome.exe"),
             str(Path(local_app_data) / "Google" / "Chrome" / "Application" / "chrome.exe"),
+            "chrome",
+        ],
+        "edge": [
+            str(Path(program_files_x86) / "Microsoft" / "Edge" / "Application" / "msedge.exe"),
+            str(Path(program_files) / "Microsoft" / "Edge" / "Application" / "msedge.exe"),
+            "msedge",
         ],
         "antigravity": [
             str(Path(local_app_data) / "Programs" / "Antigravity" / "Antigravity.exe"),
             str(Path(program_files) / "Antigravity" / "Antigravity.exe"),
+            "antigravity",
         ],
+        "vscode": [
+            str(Path(local_app_data) / "Programs" / "Microsoft VS Code" / "Code.exe"),
+            str(Path(program_files) / "Microsoft VS Code" / "Code.exe"),
+            "code",
+        ],
+        "word": [str(r / "WINWORD.EXE") for r in office_roots] + ["winword"],
+        "excel": [str(r / "EXCEL.EXE") for r in office_roots] + ["excel"],
+        "powerpoint": [str(r / "POWERPNT.EXE") for r in office_roots] + ["powerpnt"],
+        "whatsapp": [str(Path(local_app_data) / "WhatsApp" / "WhatsApp.exe")],
     }
 
     for candidate in candidates.get(app_name, []):
@@ -258,12 +322,74 @@ def _resolve_app_executable(app_name: str) -> str:
         if found:
             return found
 
+    if app_name == "whatsapp":
+        try:
+            ps = subprocess.run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-Command",
+                    "(Get-StartApps | Where-Object { $_.Name -like '*WhatsApp*' } | Select-Object -First 1).AppID",
+                ],
+                shell=False,
+                capture_output=True,
+                text=True,
+                timeout=6,
+            )
+            app_id = (ps.stdout or "").strip()
+            if app_id:
+                return f"shell:AppsFolder\\{app_id}"
+        except Exception:
+            pass
+
     if app_name in {"calculator", "notepad", "explorer", "paint"}:
         return candidates[app_name][0]
 
+    display = APP_DISPLAY_NAMES.get(app_name, app_name)
     raise ControlServiceError(
-        f"Installed executable for '{app_name}' was not found on this machine."
+        f"{display} is not installed or could not be found on this computer."
     )
+
+
+def discover_installed_apps() -> dict[str, bool]:
+    """Check which allowlisted applications are actually available on this machine."""
+    availability: dict[str, bool] = {}
+    for app_name in APP_DISPLAY_NAMES:
+        try:
+            _resolve_app_executable(app_name)
+            availability[app_name] = True
+        except ControlServiceError:
+            availability[app_name] = False
+    return availability
+
+
+def _verify_app_running(app_name: str, timeout_s: float = 3.0) -> list[str]:
+    """Verify via Windows tasklist/Get-Process that the launched app process exists."""
+    expected = APP_PROCESS_NAMES.get(app_name, [])
+    if not expected:
+        return []
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        try:
+            res = subprocess.run(
+                ["tasklist", "/FO", "CSV", "/NH"],
+                shell=False,
+                capture_output=True,
+                text=True,
+                timeout=4,
+            )
+            lines = (res.stdout or "").splitlines()
+            found = []
+            for line in lines:
+                proc_name = line.split(",")[0].strip('"').removesuffix(".exe")
+                if any(proc_name.lower() == exp.lower() for exp in expected):
+                    found.append(proc_name)
+            if found:
+                return sorted(set(found))
+        except Exception:
+            pass
+        time.sleep(0.35)
+    return []
 
 
 def _is_within_roots(target: Path, roots: list[Path]) -> bool:
@@ -459,9 +585,29 @@ def preview_action(tool_name: ToolName, raw_arguments: dict[str, Any]) -> dict[s
 
 def _execute_open_app(args: dict[str, Any]) -> dict[str, Any]:
     app_name = args["app_name"]
-    exe_path = _resolve_app_executable(app_name)
-    Application(backend="uia").start(exe_path)
-    return {"opened": app_name, "executable": exe_path}
+    display = APP_DISPLAY_NAMES.get(app_name, app_name)
+    target = _resolve_app_executable(app_name)
+
+    if target.endswith(":"):
+        os.startfile(target)  # Windows registered URI scheme (e.g. microsoft.windows.camera:)
+    elif target.startswith("shell:AppsFolder\\"):
+        subprocess.Popen(["explorer.exe", target], shell=False)
+    else:
+        Application(backend="uia").start(target)
+
+    running_procs = _verify_app_running(app_name, timeout_s=3.5)
+    if not running_procs and app_name != "explorer":
+        raise ControlServiceError(
+            f"Attempted to launch {display} ({target}), but could not verify a running process."
+        )
+
+    return {
+        "opened": app_name,
+        "display_name": display,
+        "target": target,
+        "verified": True,
+        "processes": running_procs or ["explorer"],
+    }
 
 
 def _execute_open_folder(args: dict[str, Any]) -> dict[str, Any]:
@@ -711,7 +857,7 @@ def get_control_status() -> dict[str, Any]:
         "permissions": get_control_permissions(),
         "approved_file_sandbox": str(APPROVED_FILE_SANDBOX),
         "screenshots_dir": str(SCREENSHOTS_DIR),
-        "allowlisted_apps": ["calculator", "notepad", "chrome", "antigravity", "explorer", "paint"],
+        "allowlisted_apps": list(APP_DISPLAY_NAMES.keys()),
         "allowlisted_commands": list(ALLOWLISTED_TERMINAL_COMMANDS.keys()),
         "folder_aliases": list(FOLDER_ALIASES.keys()),
     }

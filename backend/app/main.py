@@ -14,6 +14,7 @@ from app.routes import (
     assistant,
     control,
     developer,
+    email,
     freelance,
     health,
     memory,
@@ -58,6 +59,7 @@ app.include_router(freelance.router)
 app.include_router(meta_ads.router)
 app.include_router(developer.router)
 app.include_router(orchestrator.router)
+app.include_router(email.router)
 
 
 if __name__ == "__main__":

@@ -24,12 +24,15 @@ DATA_DIR = Path(_data_override).resolve() if _data_override else (BACKEND_DIR / 
 ALLOWED_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 SUPPORTED_GEMINI_MODELS = [
-    "gemini-2.5-flash",
-    "gemini-2.5-pro",
-    "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
+    "gemini-3.1-flash-lite",
+    "gemini-3.6-flash",
+    "gemini-3.7-flash",
+    "gemini-3.8-flash",
 ]
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-3.5-flash"
 
 SUPPORTED_WHISPER_MODELS = ["tiny", "base", "small", "medium", "large-v3"]
 DEFAULT_WHISPER_MODEL = "small"
@@ -46,6 +49,7 @@ class Settings:
     api_token: str
     db_path: Path
     gemini_model: str
+    gemini_fallback_model: str
     whisper_model: str
     tts_voice_en: str
     tts_voice_ta: str
@@ -71,9 +75,16 @@ def load_settings() -> Settings:
             db_path = DATA_DIR / db_path
 
     raw_model = os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip()
+    deprecated_models = {"gemini-2.5-flash", "gemini-2.0-flash"}
     gemini_model = (
-        raw_model if raw_model in SUPPORTED_GEMINI_MODELS else DEFAULT_GEMINI_MODEL
+        DEFAULT_GEMINI_MODEL
+        if not raw_model or raw_model in deprecated_models
+        else raw_model
     )
+    raw_fallback = os.getenv(
+        "GEMINI_FALLBACK_MODEL", DEFAULT_GEMINI_FALLBACK_MODEL
+    ).strip()
+    gemini_fallback_model = raw_fallback or DEFAULT_GEMINI_FALLBACK_MODEL
 
     raw_whisper = os.getenv("WHISPER_MODEL", DEFAULT_WHISPER_MODEL).strip()
     whisper_model = (
@@ -83,12 +94,12 @@ def load_settings() -> Settings:
     )
 
     tts_voice_en = (
-        os.getenv("TIGER_TTS_VOICE_EN", "en-US-AriaNeural").strip()
-        or "en-US-AriaNeural"
+        os.getenv("TIGER_TTS_VOICE_EN", "en-IN-PrabhatNeural").strip()
+        or "en-IN-PrabhatNeural"
     )
     tts_voice_ta = (
-        os.getenv("TIGER_TTS_VOICE_TA", "ta-IN-PallaviNeural").strip()
-        or "ta-IN-PallaviNeural"
+        os.getenv("TIGER_TTS_VOICE_TA", "ta-IN-ValluvarNeural").strip()
+        or "ta-IN-ValluvarNeural"
     )
 
     raw_wakeword = os.getenv("TIGER_WAKEWORD_MODEL", "models/hey_tiger.onnx").strip()
@@ -104,6 +115,7 @@ def load_settings() -> Settings:
         api_token=api_token,
         db_path=db_path,
         gemini_model=gemini_model,
+        gemini_fallback_model=gemini_fallback_model,
         whisper_model=whisper_model,
         tts_voice_en=tts_voice_en,
         tts_voice_ta=tts_voice_ta,

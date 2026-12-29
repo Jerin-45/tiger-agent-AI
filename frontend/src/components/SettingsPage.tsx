@@ -15,10 +15,19 @@ interface SettingsPageProps {
   selectedModel: string;
   selectedLanguage: ChatLanguage;
   voiceRepliesEnabled: boolean;
+  startupGreetingEnabled: boolean;
+  ttsMuted: boolean;
+  ttsVolume: number;
+  ttsError: string | null;
   errorMessage: string | null;
   onChangeModel: (model: string) => void;
   onChangeLanguage: (language: ChatLanguage) => void;
   onToggleVoiceReplies: () => void;
+  onToggleStartupGreeting: () => void;
+  onToggleMute: () => void;
+  onChangeVolume: (vol: number) => void;
+  onTestVoice: (language: "en" | "ta") => void;
+  onStopSpeaking: () => void;
   onRefreshBackend: () => void;
 }
 
@@ -30,18 +39,25 @@ export function SettingsPage({
   selectedModel,
   selectedLanguage,
   voiceRepliesEnabled,
+  startupGreetingEnabled,
+  ttsMuted,
+  ttsVolume,
+  ttsError,
   errorMessage,
   onChangeModel,
   onChangeLanguage,
   onToggleVoiceReplies,
+  onToggleStartupGreeting,
+  onToggleMute,
+  onChangeVolume,
+  onTestVoice,
+  onStopSpeaking,
   onRefreshBackend,
 }: SettingsPageProps) {
   const gemini = assistantStatus?.gemini;
   const supportedModels = gemini?.supported_models ?? [
-    "gemini-2.5-flash",
-    "gemini-2.5-pro",
-    "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
   ];
   const wakeword = voiceStatus?.wakeword;
   const [openAtLogin, setOpenAtLogin] = useState(false);
@@ -261,10 +277,70 @@ export function SettingsPage({
             <span className="font-mono text-[#00D9FF]">
               {voiceStatus
                 ? `${voiceStatus.tts.engine} (${voiceStatus.tts.voice_en} / ${voiceStatus.tts.voice_ta})`
-                : "edge-tts"}
+                : "edge-tts (en-IN-PrabhatNeural / ta-IN-ValluvarNeural)"}
             </span>
           </div>
-          <div className="flex justify-between">
+          <div className="flex justify-between items-center pt-1">
+            <span className="text-[#F8FAFC]/60">Startup Greeting</span>
+            <button
+              type="button"
+              onClick={onToggleStartupGreeting}
+              className={`px-2.5 py-1 rounded-lg font-mono border cursor-pointer ${
+                startupGreetingEnabled
+                  ? "bg-[#00D9FF]/15 text-[#00D9FF] border-[#00D9FF]/40"
+                  : "bg-[#111827] text-[#F8FAFC]/50 border-[#00D9FF]/20"
+              }`}
+            >
+              {startupGreetingEnabled ? "ENABLED" : "DISABLED"}
+            </button>
+          </div>
+          <div className="flex justify-between items-center gap-3 pt-1">
+            <span className="text-[#F8FAFC]/60">
+              Volume ({Math.round((ttsMuted ? 0 : ttsVolume) * 100)}%)
+            </span>
+            <div className="flex items-center gap-2">
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={ttsMuted ? 0 : ttsVolume}
+                onChange={(e) => onChangeVolume(Number(e.target.value))}
+                className="w-28 accent-[#00D9FF] cursor-pointer"
+              />
+              <button
+                type="button"
+                onClick={onToggleMute}
+                className="px-2.5 py-1 rounded-lg font-mono bg-[#111827] border border-[#00D9FF]/25 text-[#00D9FF] cursor-pointer"
+              >
+                {ttsMuted ? "Unmute" : "Mute"}
+              </button>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => onTestVoice("en")}
+              className="px-3 py-1.5 rounded-lg bg-[#00D9FF] text-[#080C14] font-semibold cursor-pointer"
+            >
+              Test Voice (English)
+            </button>
+            <button
+              type="button"
+              onClick={() => onTestVoice("ta")}
+              className="px-3 py-1.5 rounded-lg bg-[#FF9D00] text-[#080C14] font-semibold cursor-pointer"
+            >
+              Test Voice (தமிழ்)
+            </button>
+            <button
+              type="button"
+              onClick={onStopSpeaking}
+              className="px-3 py-1.5 rounded-lg bg-[#111827] border border-[#FF9D00]/40 text-[#FF9D00] cursor-pointer"
+            >
+              Stop Speaking
+            </button>
+          </div>
+          <div className="flex justify-between pt-1">
             <span className="text-[#F8FAFC]/60">
               Wake-Word (&ldquo;Hey TIGER&rdquo;)
             </span>
@@ -279,6 +355,12 @@ export function SettingsPage({
             </span>
           </div>
         </div>
+
+        {ttsError && (
+          <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-300">
+            Voice Output Error: {ttsError}
+          </div>
+        )}
 
         {wakeword && !wakeword.available && (
           <div className="rounded-xl border border-[#FF9D00]/35 bg-[#FF9D00]/10 p-4 space-y-2 text-xs">

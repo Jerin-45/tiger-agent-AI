@@ -1,6 +1,7 @@
 export type NavPage =
   | "Dashboard"
   | "AI Chat"
+  | "Email"
   | "Computer Control"
   | "Freelancing"
   | "Meta Ads"

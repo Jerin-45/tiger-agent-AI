@@ -4,6 +4,7 @@ import { CentralOrb } from "./components/CentralOrb";
 import { ChatBar } from "./components/ChatBar";
 import { ComputerControlPage } from "./components/ComputerControlPage";
 import { DeveloperPage } from "./components/DeveloperPage";
+import { EmailPage } from "./components/EmailPage";
 import { FreelancingPage } from "./components/FreelancingPage";
 import { MemoryPage } from "./components/MemoryPage";
 import { MetaAdsPage } from "./components/MetaAdsPage";
@@ -70,10 +71,23 @@ export default function App() {
   );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const [selectedModel, setSelectedModel] = useState<string>("gemini-2.5-flash");
+  const [selectedModel, setSelectedModel] = useState<string>(
+    "gemini-3.5-flash-lite"
+  );
   const [selectedLanguage, setSelectedLanguage] =
     useState<ChatLanguage>("auto");
   const [voiceRepliesEnabled, setVoiceRepliesEnabled] = useState<boolean>(true);
+  const [startupGreetingEnabled, setStartupGreetingEnabled] = useState<boolean>(
+    () => localStorage.getItem("tiger_startup_greeting") !== "false"
+  );
+  const [ttsMuted, setTtsMuted] = useState<boolean>(
+    () => localStorage.getItem("tiger_tts_muted") === "true"
+  );
+  const [ttsVolume, setTtsVolume] = useState<number>(() => {
+    const saved = Number(localStorage.getItem("tiger_tts_volume"));
+    return Number.isFinite(saved) && saved >= 0 && saved <= 1 ? saved : 1.0;
+  });
+  const [ttsError, setTtsError] = useState<string | null>(null);
 
   const [systemStats, setSystemStats] = useState<SystemStats | null>(null);
   const [emergencyStopped, setEmergencyStopped] = useState(false);
@@ -92,8 +106,13 @@ export default function App() {
   const recordedChunksRef = useRef<Blob[]>([]);
   const rafRef = useRef<number | null>(null);
   const speakingTimerRef = useRef<number | null>(null);
+  const ttsAudioCtxRef = useRef<AudioContext | null>(null);
+  const ttsRafRef = useRef<number | null>(null);
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
   const ttsUrlRef = useRef<string | null>(null);
+  const speechQueueRef = useRef<Array<{ text: string; language: ChatLanguage }>>([]);
+  const isProcessingQueueRef = useRef<boolean>(false);
+  const greetingPlayedRef = useRef<boolean>(false);
   const chatAbortRef = useRef<AbortController | null>(null);
   const handleSendMessageRef = useRef<
     ((text: string, speakReply?: boolean) => Promise<void>) | null
@@ -116,28 +135,44 @@ export default function App() {
     []
   );
 
+  const stopCurrentAudio = useCallback(() => {
+    if (ttsRafRef.current !== null) {
+      cancelAnimationFrame(ttsRafRef.current);
+      ttsRafRef.current = null;
+    }
+    if (speakingTimerRef.current !== null) {
+      window.clearInterval(speakingTimerRef.current);
+      speakingTimerRef.current = null;
+    }
+    if (ttsAudioRef.current) {
+      ttsAudioRef.current.onended = null;
+      ttsAudioRef.current.onerror = null;
+      ttsAudioRef.current.pause();
+      ttsAudioRef.current.src = "";
+      ttsAudioRef.current = null;
+    }
+    if (ttsAudioCtxRef.current) {
+      void ttsAudioCtxRef.current.close();
+      ttsAudioCtxRef.current = null;
+    }
+    if (ttsUrlRef.current) {
+      URL.revokeObjectURL(ttsUrlRef.current);
+      ttsUrlRef.current = null;
+    }
+    setWaveformLevels(IDLE_WAVEFORM);
+  }, []);
+
   const stopSpeaking = useCallback(
     (logEvent = true) => {
-      if (speakingTimerRef.current !== null) {
-        window.clearInterval(speakingTimerRef.current);
-        speakingTimerRef.current = null;
-      }
-      if (ttsAudioRef.current) {
-        ttsAudioRef.current.pause();
-        ttsAudioRef.current.src = "";
-        ttsAudioRef.current = null;
-      }
-      if (ttsUrlRef.current) {
-        URL.revokeObjectURL(ttsUrlRef.current);
-        ttsUrlRef.current = null;
-      }
-      setWaveformLevels(IDLE_WAVEFORM);
+      speechQueueRef.current = [];
+      isProcessingQueueRef.current = false;
+      stopCurrentAudio();
       setVoicePhase((prev) => (prev === "speaking" ? "idle" : prev));
       if (logEvent) {
         pushEvent("VOICE", "Speech playback stopped", "info");
       }
     },
-    [pushEvent]
+    [pushEvent, stopCurrentAudio]
   );
 
   const cleanupMicStream = useCallback(() => {
@@ -159,68 +194,149 @@ export default function App() {
     setWaveformLevels(IDLE_WAVEFORM);
   }, []);
 
+  useEffect(() => {
+    if (ttsAudioRef.current) {
+      ttsAudioRef.current.volume = ttsMuted ? 0 : ttsVolume;
+    }
+  }, [ttsMuted, ttsVolume]);
+
+  const playSingleSpeechItem = useCallback(
+    async (text: string, language: ChatLanguage): Promise<void> => {
+      const cleaned = text.trim();
+      if (!cleaned || emergencyStopped) {
+        return;
+      }
+
+      stopCurrentAudio();
+      setTtsError(null);
+      setVoicePhase("speaking");
+
+      const config = await getLocalApiConfig();
+      const response = await fetch(`${config.baseUrl}/api/voice/speak`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-API-Token": config.apiToken,
+        },
+        body: JSON.stringify({ text: cleaned, language }),
+      });
+
+      if (!response.ok) {
+        let detail = `TTS returned HTTP ${response.status}`;
+        try {
+          const errJson = (await response.json()) as { detail?: string };
+          if (errJson.detail) detail = errJson.detail;
+        } catch {
+          // Keep status fallback
+        }
+        throw new Error(detail);
+      }
+
+      const engineUsed = response.headers.get("X-TTS-Engine") || "edge-tts";
+      const contentType = response.headers.get("Content-Type") || "audio/mpeg";
+      const rawBuf = await response.arrayBuffer();
+      const audioBlob = new Blob([rawBuf], { type: contentType });
+      const audioUrl = URL.createObjectURL(audioBlob);
+      ttsUrlRef.current = audioUrl;
+
+      const audio = new Audio(audioUrl);
+      audio.volume = ttsMuted ? 0 : ttsVolume;
+      ttsAudioRef.current = audio;
+
+      // Sync waveform & orb with real audio playback via Web Audio AnalyserNode
+      try {
+        const audioCtx = new AudioContext();
+        const source = audioCtx.createMediaElementSource(audio);
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 64;
+        source.connect(analyser);
+        analyser.connect(audioCtx.destination);
+        ttsAudioCtxRef.current = audioCtx;
+        const bins = new Uint8Array(analyser.frequencyBinCount);
+        const tick = () => {
+          if (!ttsAudioRef.current || ttsAudioRef.current.paused) return;
+          analyser.getByteFrequencyData(bins);
+          setWaveformLevels(
+            IDLE_WAVEFORM.map((_, idx) =>
+              Math.max(10, Math.round(((bins[idx % bins.length] ?? 0) / 255) * 100))
+            )
+          );
+          ttsRafRef.current = requestAnimationFrame(tick);
+        };
+        audio.onplay = () => {
+          if (audioCtx.state === "suspended") {
+            void audioCtx.resume();
+          }
+          tick();
+        };
+      } catch {
+        speakingTimerRef.current = window.setInterval(() => {
+          setWaveformLevels(
+            IDLE_WAVEFORM.map((base, idx) =>
+              Math.min(95, Math.max(18, base + ((idx * 17 + Date.now()) % 45)))
+            )
+          );
+        }, 120);
+      }
+
+      await new Promise<void>((resolve, reject) => {
+        audio.onended = () => {
+          stopCurrentAudio();
+          resolve();
+        };
+        audio.onerror = () => {
+          stopCurrentAudio();
+          reject(new Error("Audio element failed to decode or play media."));
+        };
+        audio
+          .play()
+          .then(() => {
+            pushEvent("TTS", `Speaking via ${engineUsed}`, "info");
+          })
+          .catch((playErr) => {
+            stopCurrentAudio();
+            reject(
+              playErr instanceof Error
+                ? playErr
+                : new Error("Audio playback was blocked.")
+            );
+          });
+      });
+    },
+    [emergencyStopped, pushEvent, stopCurrentAudio, ttsMuted, ttsVolume]
+  );
+
   const speakResponse = useCallback(
     async (text: string, language: ChatLanguage) => {
       const cleaned = text.trim();
       if (!cleaned || emergencyStopped) {
-        setVoicePhase("idle");
+        return;
+      }
+      speechQueueRef.current.push({ text: cleaned, language });
+      if (isProcessingQueueRef.current) {
         return;
       }
 
-      stopSpeaking(false);
-      setVoicePhase("speaking");
-
+      isProcessingQueueRef.current = true;
       try {
-        const config = await getLocalApiConfig();
-        const response = await fetch(`${config.baseUrl}/api/voice/speak`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-API-Token": config.apiToken,
-          },
-          body: JSON.stringify({ text: cleaned, language }),
-        });
-
-        if (!response.ok) {
-          throw new Error(`TTS returned HTTP ${response.status}`);
+        while (speechQueueRef.current.length > 0 && !emergencyStopped) {
+          const next = speechQueueRef.current.shift();
+          if (!next) break;
+          try {
+            await playSingleSpeechItem(next.text, next.language);
+          } catch (err) {
+            const msg =
+              err instanceof Error ? err.message : "Voice playback failed";
+            setTtsError(msg);
+            pushEvent("TTS", msg, "error");
+          }
         }
-
-        const audioBlob = await response.blob();
-        const audioUrl = URL.createObjectURL(audioBlob);
-        ttsUrlRef.current = audioUrl;
-
-        const audio = new Audio(audioUrl);
-        ttsAudioRef.current = audio;
-
-        speakingTimerRef.current = window.setInterval(() => {
-          setWaveformLevels(
-            IDLE_WAVEFORM.map(
-              (base, idx) =>
-                Math.min(95, Math.max(18, base + ((idx * 17 + Date.now()) % 45)))
-            )
-          );
-        }, 120);
-
-        audio.onended = () => {
-          stopSpeaking(false);
-          setVoicePhase("idle");
-        };
-        audio.onerror = () => {
-          stopSpeaking(false);
-          setVoicePhase("idle");
-        };
-
-        await audio.play();
-        pushEvent("TTS", "Playing voice response", "info");
-      } catch (err) {
-        const msg =
-          err instanceof Error ? err.message : "Voice synthesis failed";
-        stopSpeaking(false);
-        setVoicePhase("idle");
-        pushEvent("TTS", msg, "warn");
+      } finally {
+        isProcessingQueueRef.current = false;
+        setVoicePhase((prev) => (prev === "speaking" ? "idle" : prev));
       }
     },
-    [emergencyStopped, pushEvent, stopSpeaking]
+    [emergencyStopped, playSingleSpeechItem, pushEvent]
   );
 
   const loadHistory = useCallback(async () => {
@@ -301,6 +417,17 @@ export default function App() {
         statusData.gemini?.configured ? "info" : "warn"
       );
       void loadHistory();
+      if (
+        !greetingPlayedRef.current &&
+        startupGreetingEnabled &&
+        voiceRepliesEnabled
+      ) {
+        greetingPlayedRef.current = true;
+        void speakResponse(
+          "Hello Jerin. TIGER is online. All systems are ready. How can I assist you today?",
+          "en"
+        );
+      }
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Failed to reach local backend";
@@ -647,6 +774,50 @@ export default function App() {
     ]);
 
     setVoicePhase("thinking");
+
+    // Intent detection -> Tool selection -> Permission -> Execution -> Verification
+    try {
+      const config = await getLocalApiConfig();
+      const cmdRes = await fetch(`${config.baseUrl}/api/control/command`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-API-Token": config.apiToken,
+        },
+        body: JSON.stringify({ prompt: text }),
+      });
+
+      if (cmdRes.ok) {
+        const cmdData = (await cmdRes.json()) as {
+          handled_as_action: boolean;
+          status: string;
+          verified?: boolean;
+          message?: string;
+        };
+
+        if (cmdData.handled_as_action) {
+          const replyText = cmdData.message || "Computer control action processed.";
+          const isErr = cmdData.status === "error" || cmdData.status === "permission_denied";
+          setChatMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantMsgId
+                ? { ...m, role: isErr ? "error" : "assistant", content: replyText }
+                : m
+            )
+          );
+          pushEvent("CONTROL", replyText, isErr ? "error" : "info");
+          if (speakReply || voiceRepliesEnabled) {
+            await speakResponse(replyText, selectedLanguage);
+          } else {
+            setVoicePhase("idle");
+          }
+          return;
+        }
+      }
+    } catch {
+      // Fall through to Gemini chat if control router is unreachable
+    }
+
     pushEvent("GEMINI", `Streaming reply (${selectedModel})...`, "info");
 
     const controller = new AbortController();
@@ -769,10 +940,8 @@ export default function App() {
 
   const geminiConfigured = Boolean(assistantStatus?.gemini?.configured);
   const supportedModels = assistantStatus?.gemini?.supported_models ?? [
-    "gemini-2.5-flash",
-    "gemini-2.5-pro",
-    "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
   ];
 
   return (
@@ -1065,6 +1234,13 @@ export default function App() {
 
           {activePage === "Developer" && <DeveloperPage onLogEvent={pushEvent} />}
 
+          {activePage === "Email" && (
+            <EmailPage
+              onLogEvent={pushEvent}
+              onSpeakText={(txt) => void speakResponse(txt, "en")}
+            />
+          )}
+
           {activePage === "Memory" && <MemoryPage onLogEvent={pushEvent} />}
 
           {activePage === "Settings" && (
@@ -1076,12 +1252,46 @@ export default function App() {
               selectedModel={selectedModel}
               selectedLanguage={selectedLanguage}
               voiceRepliesEnabled={voiceRepliesEnabled}
+              startupGreetingEnabled={startupGreetingEnabled}
+              ttsMuted={ttsMuted}
+              ttsVolume={ttsVolume}
+              ttsError={ttsError}
               errorMessage={errorMessage}
               onChangeModel={setSelectedModel}
               onChangeLanguage={setSelectedLanguage}
               onToggleVoiceReplies={() =>
                 setVoiceRepliesEnabled((prev) => !prev)
               }
+              onToggleStartupGreeting={() =>
+                setStartupGreetingEnabled((prev) => {
+                  const next = !prev;
+                  localStorage.setItem("tiger_startup_greeting", String(next));
+                  return next;
+                })
+              }
+              onToggleMute={() =>
+                setTtsMuted((prev) => {
+                  const next = !prev;
+                  localStorage.setItem("tiger_tts_muted", String(next));
+                  return next;
+                })
+              }
+              onChangeVolume={(vol) => {
+                setTtsVolume(vol);
+                localStorage.setItem("tiger_tts_volume", String(vol));
+                if (vol > 0 && ttsMuted) {
+                  setTtsMuted(false);
+                  localStorage.setItem("tiger_tts_muted", "false");
+                }
+              }}
+              onTestVoice={(lang) => {
+                const sample =
+                  lang === "ta"
+                    ? "வணக்கம் ஜெரின்! நான் டைகர் AI, உங்கள் தனிப்பட்ட உதவியாளர்."
+                    : "Hello Jerin. TIGER is online. All systems are ready. How can I assist you today?";
+                void speakResponse(sample, lang);
+              }}
+              onStopSpeaking={() => stopSpeaking(true)}
               onRefreshBackend={() => void checkBackend()}
             />
           )}
@@ -1094,6 +1304,8 @@ export default function App() {
               micEnabled={micEnabled}
               voicePhase={voicePhase}
               voiceRepliesEnabled={voiceRepliesEnabled}
+              ttsMuted={ttsMuted}
+              ttsVolume={ttsVolume}
               emergencyStopped={emergencyStopped}
               onToggleMic={handleToggleMic}
               onStartPushToTalk={handleStartPushToTalk}
@@ -1102,6 +1314,21 @@ export default function App() {
               onToggleVoiceReplies={() =>
                 setVoiceRepliesEnabled((prev) => !prev)
               }
+              onToggleMute={() =>
+                setTtsMuted((prev) => {
+                  const next = !prev;
+                  localStorage.setItem("tiger_tts_muted", String(next));
+                  return next;
+                })
+              }
+              onChangeVolume={(vol) => {
+                setTtsVolume(vol);
+                localStorage.setItem("tiger_tts_volume", String(vol));
+                if (vol > 0 && ttsMuted) {
+                  setTtsMuted(false);
+                  localStorage.setItem("tiger_tts_muted", "false");
+                }
+              }}
               onSendMessage={(msg) =>
                 void handleSendMessage(msg, voiceRepliesEnabled)
               }

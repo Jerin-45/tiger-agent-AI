@@ -12,6 +12,7 @@
     "build:frontend": "tsc -p frontend/tsconfig.json && vite build",
     "build:backend": "backend\\.venv\\Scripts\\pyinstaller.exe --noconfirm --onedir --name tiger-backend --paths backend --distpath backend/dist --workpath backend/build --specpath backend/build --hidden-import app.main --hidden-import uvicorn.logging --hidden-import uvicorn.loops.auto --hidden-import uvicorn.protocols.http.auto --hidden-import uvicorn.lifespan.on --collect-all faster_whisper --collect-all ctranslate2 --collect-all fpdf --collect-all facebook_business --collect-all langgraph backend/run_server.py",
     "build": "npm run build:frontend && npm run build:electron",
+    "predev": "powershell -NoProfile -Command \"Get-NetTCPConnection -LocalPort 5173,8765 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }; exit 0\"",
     "dev": "concurrently -k -n VITE,ELECTRON -c cyan,magenta \"npm run dev:frontend\" \"wait-on http://127.0.0.1:5173 && npm run build:electron && node electron/launch.js --dev\"",
     "start": "npm run build && node electron/launch.js",
     "dist:win": "npm run build && npm run build:backend && electron-builder --win nsis"
