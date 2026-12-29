@@ -249,6 +249,7 @@ def test_control_open_apps_calculator_notepad_chrome_antigravity() -> None:
     with (
         patch("app.services.control_service.Application", FakeApp),
         patch("app.services.control_service._resolve_app_executable", side_effect=fake_resolve),
+        patch("app.services.control_service._verify_app_running", return_value=["mock_app"]),
     ):
         with TestClient(app) as client:
             for app_name in ("calculator", "notepad", "chrome", "antigravity"):
@@ -1385,7 +1386,11 @@ def test_gemini_404_automatic_fallback_and_open_whatsapp(monkeypatch) -> None:
             client.delete("/api/assistant/history?session_id=fallback-test", headers=HEADERS)
 
     # Verify "Open WhatsApp" planning & execution path
-    with patch("app.services.control_service.subprocess.Popen") as mock_popen:
+    with (
+        patch("app.services.control_service.subprocess.Popen") as mock_popen,
+        patch("app.services.control_service._resolve_app_executable", return_value=r"shell:AppsFolder\5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"),
+        patch("app.services.control_service._verify_app_running", return_value=["WhatsApp.Root"]),
+    ):
         with TestClient(app) as client:
             plan_resp = client.post(
                 "/api/control/plan",
@@ -1405,6 +1410,62 @@ def test_gemini_404_automatic_fallback_and_open_whatsapp(monkeypatch) -> None:
             assert exec_resp.status_code == 200
             assert exec_resp.json()["result"]["opened"] == "whatsapp"
             mock_popen.assert_called_once()
+
+
+def test_control_camera_fuzzy_tamil_and_verification() -> None:
+    with TestClient(app) as client:
+        # 1. Conversational question must NOT trigger computer control
+        q_resp = client.post(
+            "/api/control/command",
+            headers=HEADERS,
+            json={"prompt": "What is the capital of India?"},
+        )
+        assert q_resp.status_code == 200
+        assert q_resp.json()["handled_as_action"] is False
+        assert q_resp.json()["status"] == "chat"
+
+        # 2. Fuzzy spelling + Tamil command intent detection
+        for prompt, expected_app in (
+            ("Open my camera", "camera"),
+            ("open my camra", "camera"),
+            ("கேமரா திற", "camera"),
+            ("open caluclator", "calculator"),
+            ("கால்குலேட்டர் திற", "calculator"),
+            ("open microsoft edge", "edge"),
+            ("open windows settings", "settings"),
+        ):
+            with (
+                patch("app.services.control_service.os.startfile") as mock_startfile,
+                patch("app.services.control_service.Application") as mock_app,
+                patch("app.services.control_service._verify_app_running", return_value=[expected_app]),
+                patch("app.services.control_service._resolve_app_executable", return_value=f"{expected_app}:" if expected_app in {"camera", "settings"} else f"{expected_app}.exe"),
+            ):
+                cmd_resp = client.post(
+                    "/api/control/command",
+                    headers=HEADERS,
+                    json={"prompt": prompt},
+                )
+                assert cmd_resp.status_code == 200
+                body = cmd_resp.json()
+                assert body["handled_as_action"] is True
+                assert body["status"] == "executed"
+                assert body["verified"] is True
+                assert body["preview"]["arguments"]["app_name"] == expected_app
+
+        # 3. If process verification fails, TIGER must return error (never claim success)
+        with (
+            patch("app.services.control_service.os.startfile"),
+            patch("app.services.control_service._verify_app_running", return_value=[]),
+        ):
+            fail_resp = client.post(
+                "/api/control/command",
+                headers=HEADERS,
+                json={"prompt": "Open my camera"},
+            )
+            assert fail_resp.status_code == 200
+            assert fail_resp.json()["status"] == "error"
+            assert fail_resp.json()["verified"] is False
+
 
 
 
